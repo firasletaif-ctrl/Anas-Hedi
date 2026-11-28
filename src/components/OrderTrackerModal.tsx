@@ -30,6 +30,16 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
     try {
       const res = await fetch(`/api/orders/track/${encodeURIComponent(idToFetch.trim())}`);
       if (!res.ok) {
+        // Remove deleted/non-existent order ID from localStorage recent list
+        setRecentIds((prev) => {
+          const updated = prev.filter((id) => id !== idToFetch);
+          try {
+            localStorage.setItem('zs_my_orders', JSON.stringify(updated));
+          } catch {
+            // ignore
+          }
+          return updated;
+        });
         setError('Aucune commande trouvée avec ce numéro.');
       } else {
         setOrder(await res.json());
