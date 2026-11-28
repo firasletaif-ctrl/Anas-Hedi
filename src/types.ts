@@ -39,6 +39,7 @@ export interface Order {
   total: number;
   status: OrderStatus;
   createdAt: string;
+  deletedAt?: string | null;
 }
 
 export interface PromoCode {

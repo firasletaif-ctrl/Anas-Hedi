@@ -65,6 +65,12 @@ db.exec(`
   );
 `);
 
+try {
+  db.exec(`ALTER TABLE orders ADD COLUMN deletedAt TEXT DEFAULT NULL`);
+} catch {
+  // column already exists
+}
+
 // Seed initial products if empty
 const countRow = db.prepare('SELECT COUNT(*) AS count FROM products').get();
 if (countRow.count === 0) {

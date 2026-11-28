@@ -260,7 +260,10 @@ export async function deletePromo(id) {
 }
 
 export async function getOrders() {
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
   if (usePg) {
+    await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS "deletedAt" TEXT DEFAULT NULL');
+    await pool.query('DELETE FROM orders WHERE "deletedAt" IS NOT NULL AND "deletedAt" < $1', [thirtyDaysAgo]);
     const { rows: orders } = await pool.query('SELECT * FROM orders ORDER BY "createdAt" DESC');
     for (const o of orders) {
       const { rows: items } = await pool.query('SELECT "productId", name, price, quantity FROM order_items WHERE "orderId" = $1', [o.id]);
@@ -268,9 +271,35 @@ export async function getOrders() {
     }
     return orders;
   }
+  sqliteDb.prepare('DELETE FROM orders WHERE deletedAt IS NOT NULL AND deletedAt < ?').run(thirtyDaysAgo);
   const orders = sqliteDb.prepare('SELECT * FROM orders ORDER BY createdAt DESC').all();
   const getItems = sqliteDb.prepare('SELECT productId, name, price, quantity FROM order_items WHERE orderId = ?');
   return orders.map((o) => ({ ...o, items: getItems.all(o.id) }));
+}
+
+export async function softDeleteOrder(id) {
+  const now = new Date().toISOString();
+  if (usePg) {
+    await pool.query('UPDATE orders SET "deletedAt" = $1 WHERE id = $2', [now, id]);
+    return;
+  }
+  sqliteDb.prepare('UPDATE orders SET deletedAt = ? WHERE id = ?').run(now, id);
+}
+
+export async function restoreOrder(id) {
+  if (usePg) {
+    await pool.query('UPDATE orders SET "deletedAt" = NULL WHERE id = $1', [id]);
+    return;
+  }
+  sqliteDb.prepare('UPDATE orders SET deletedAt = NULL WHERE id = ?').run(id);
+}
+
+export async function hardDeleteOrder(id) {
+  if (usePg) {
+    await pool.query('DELETE FROM orders WHERE id = $1', [id]);
+    return;
+  }
+  sqliteDb.prepare('DELETE FROM orders WHERE id = ?').run(id);
 }
 
 export async function trackOrder(id) {
