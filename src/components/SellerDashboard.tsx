@@ -59,6 +59,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
 
   const [activeTab, setActiveTab] = useState<'orders' | 'stock' | 'stats' | 'admins' | 'backup'>('stock');
   const [ordersView, setOrdersView] = useState<'active' | 'trash'>('active');
+  const [adminSearch, setAdminSearch] = useState('');
   const [adminsList, setAdminsList] = useState<{ id: string; email: string }[]>([]);
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminPassword, setNewAdminPassword] = useState('');
@@ -343,27 +344,73 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="flex flex-wrap items-center gap-2 my-6">
-        {[
-          { id: 'stock', label: `Stock (${products.length})` },
-          { id: 'orders', label: `Commandes (${orders.length})` },
-          { id: 'stats', label: 'Chiffres & Promos' },
-          { id: 'admins', label: 'Comptes Admin' },
-          { id: 'backup', label: 'Export / Import ZIP' },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id as any)}
-            className={`px-4 py-2 rounded-full text-sm font-medium cursor-pointer transition-colors ${
-              activeTab === tab.id
-                ? 'bg-[#0A0A0A] text-white'
-                : 'bg-white text-neutral-600 border border-neutral-200 hover:text-[#0A0A0A]'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      {/* Always-visible KPI Summary */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 my-6">
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-neutral-200/80 shadow-xs">
+          <div className="flex items-center justify-between text-neutral-400 text-xs mb-1.5">
+            <span>Chiffre d'affaires</span>
+            <TrendingUp className="w-4 h-4 text-emerald-500" />
+          </div>
+          <p className="font-display text-2xl font-bold">{totalRevenue.toFixed(2)} DT</p>
+        </div>
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-neutral-200/80 shadow-xs">
+          <div className="flex items-center justify-between text-neutral-400 text-xs mb-1.5">
+            <span>Commandes actives</span>
+            <ShoppingCart className="w-4 h-4 text-blue-500" />
+          </div>
+          <p className="font-display text-2xl font-bold">{activeOrders.length}</p>
+        </div>
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-neutral-200/80 shadow-xs">
+          <div className="flex items-center justify-between text-neutral-400 text-xs mb-1.5">
+            <span>Stock total</span>
+            <Package className="w-4 h-4 text-neutral-500" />
+          </div>
+          <p className="font-display text-2xl font-bold">
+            {products.reduce((s, p) => s + p.stock, 0)} <span className="text-xs font-normal text-neutral-400">unités</span>
+          </p>
+        </div>
+        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-neutral-200/80 shadow-xs">
+          <div className="flex items-center justify-between text-neutral-400 text-xs mb-1.5">
+            <span>Stock faible (≤ 5)</span>
+            <span className={`w-2 h-2 rounded-full ${products.some((p) => p.stock <= 5) ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+          </div>
+          <p className="font-display text-2xl font-bold">{products.filter((p) => p.stock <= 5).length}</p>
+        </div>
+      </div>
+
+      {/* Tabs + Search */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+        <div className="flex flex-wrap items-center gap-2">
+          {[
+            { id: 'stock', label: `Stock (${products.length})` },
+            { id: 'orders', label: `Commandes (${activeOrders.length})` },
+            { id: 'stats', label: 'Chiffres & Promos' },
+            { id: 'admins', label: 'Comptes Admin' },
+            { id: 'backup', label: 'Export / Import ZIP' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id as any)}
+              className={`px-4 py-2 rounded-full text-sm font-medium cursor-pointer transition-colors ${
+                activeTab === tab.id
+                  ? 'bg-[#0A0A0A] text-white shadow-xs'
+                  : 'bg-white text-neutral-600 border border-neutral-200 hover:text-[#0A0A0A]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {(activeTab === 'stock' || activeTab === 'orders') && (
+          <input
+            type="text"
+            value={adminSearch}
+            onChange={(e) => setAdminSearch(e.target.value)}
+            placeholder={activeTab === 'stock' ? 'Rechercher un produit...' : 'Rechercher une commande...'}
+            className="sm:w-64 px-4 py-2 rounded-full bg-white border border-neutral-200 text-sm text-[#0A0A0A] placeholder:text-neutral-400 focus:outline-none focus:border-[#0A0A0A]"
+          />
+        )}
       </div>
 
       {/* TAB 1: STOCK */}
@@ -382,7 +429,9 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 text-sm">
-                {products.map((p) => (
+                {products
+                  .filter((p) => !adminSearch.trim() || p.name.toLowerCase().includes(adminSearch.toLowerCase()) || p.category.toLowerCase().includes(adminSearch.toLowerCase()))
+                  .map((p) => (
                   <tr key={p.id} className="hover:bg-neutral-50/60">
                     <td className="py-3.5 px-5">
                       <div className="flex items-center gap-3">
