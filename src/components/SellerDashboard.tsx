@@ -58,6 +58,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const [loggingIn, setLoggingIn] = useState(false);
 
   const [activeTab, setActiveTab] = useState<'orders' | 'stock' | 'stats' | 'admins' | 'backup'>('stock');
+  const [ordersView, setOrdersView] = useState<'active' | 'trash'>('active');
   const [adminsList, setAdminsList] = useState<{ id: string; email: string }[]>([]);
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminPassword, setNewAdminPassword] = useState('');
@@ -189,7 +190,24 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     setAdminsList((prev) => prev.filter((a) => a.id !== id));
   };
 
-  const validOrders = orders.filter((o) => o.status !== 'Annulée');
+  const activeOrders = orders.filter((o) => !o.deletedAt);
+  const trashedOrders = orders.filter((o) => Boolean(o.deletedAt));
+  const validOrders = activeOrders.filter((o) => o.status !== 'Annulée');
+
+  const handleSoftDeleteOrder = async (id: string) => {
+    await fetch(`/api/orders/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    await onRefresh();
+  };
+
+  const handleRestoreOrder = async (id: string) => {
+    await fetch(`/api/orders/${id}/restore`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    await onRefresh();
+  };
+
+  const handleHardDeleteOrder = async (id: string) => {
+    await fetch(`/api/orders/${id}/permanent`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    await onRefresh();
+  };
   const totalRevenue = validOrders.reduce((sum, o) => sum + o.total, 0);
   const avgOrder = validOrders.length > 0 ? totalRevenue / validOrders.length : 0;
   const stockValue = products.reduce((sum, p) => sum + p.price * p.stock, 0);
@@ -432,72 +450,130 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       {/* TAB 2: ORDERS */}
       {activeTab === 'orders' && (
         <div className="space-y-4">
-          {orders.length === 0 ? (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setOrdersView('active')}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                ordersView === 'active'
+                  ? 'bg-[#0A0A0A] text-white'
+                  : 'bg-white border border-neutral-200 text-neutral-600'
+              }`}
+            >
+              Actives ({activeOrders.length})
+            </button>
+            <button
+              onClick={() => setOrdersView('trash')}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                ordersView === 'trash'
+                  ? 'bg-red-600 text-white'
+                  : 'bg-white border border-neutral-200 text-neutral-600'
+              }`}
+            >
+              Corbeille 30j ({trashedOrders.length})
+            </button>
+          </div>
+
+          {(ordersView === 'active' ? activeOrders : trashedOrders).length === 0 ? (
             <div className="bg-white rounded-2xl border border-neutral-200 p-12 text-center text-neutral-500 text-sm">
-              Aucune commande pour le moment.
+              {ordersView === 'active' ? 'Aucune commande active.' : 'La corbeille est vide.'}
             </div>
           ) : (
-            orders.map((order) => (
-              <div key={order.id} className="bg-white rounded-2xl border border-neutral-200 p-5 flex flex-col md:flex-row justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-3">
-                    <span className="font-display font-bold">{order.id}</span>
-                    <span className="text-xs text-neutral-400">
-                      {new Date(order.createdAt).toLocaleDateString('fr-FR')}
-                    </span>
-                    {order.promoCode && (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-medium">
-                        Promo: {order.promoCode} (-{order.discountAmount?.toFixed(2)} DT)
+            (ordersView === 'active' ? activeOrders : trashedOrders).map((order) => {
+              const daysLeft = order.deletedAt
+                ? Math.max(0, 30 - Math.floor((Date.now() - new Date(order.deletedAt).getTime()) / 86400000))
+                : 30;
+
+              return (
+                <div key={order.id} className="bg-white rounded-2xl border border-neutral-200 p-5 flex flex-col md:flex-row justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-3">
+                      <span className="font-display font-bold">{order.id}</span>
+                      <span className="text-xs text-neutral-400">
+                        {new Date(order.createdAt).toLocaleDateString('fr-FR')}
                       </span>
+                      {order.deletedAt && (
+                        <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-600 text-xs font-medium">
+                          Expire dans {daysLeft}j
+                        </span>
+                      )}
+                      {order.promoCode && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-medium">
+                          Promo: {order.promoCode} (-{order.discountAmount?.toFixed(2)} DT)
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm font-medium">{order.customerName} · {order.customerEmail}</p>
+                    <p className="text-xs text-neutral-500">{order.customerAddress}</p>
+                    <div className="pt-2 flex flex-wrap gap-2">
+                      {order.items.map((item, idx) => (
+                        <span key={idx} className="px-2.5 py-1 rounded-lg bg-neutral-100 text-xs">
+                          {item.quantity}x {item.name}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between md:flex-col md:items-end gap-3">
+                    <span className="font-display text-xl font-bold">{order.total.toFixed(2)} DT</span>
+                    {ordersView === 'active' ? (
+                      <div className="flex items-center gap-2">
+                        <a
+                          href={`mailto:${order.customerEmail}?subject=${encodeURIComponent(
+                            `Confirmation de votre commande ${order.id} — ZoneStore`
+                          )}&body=${encodeURIComponent(
+                            `Bonjour ${order.customerName},\n\nVotre commande ${order.id} sur ZoneStore (${order.total.toFixed(2)} DT) est bien confirmée !\nStatut actuel : ${order.status}.\n\nMerci pour votre confiance,\nL'équipe ZoneStore`
+                          )}`}
+                          className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[#0A0A0A] text-white hover:bg-neutral-800"
+                        >
+                          Email
+                        </a>
+                        <a
+                          href={`https://wa.me/${(order.customerAddress.match(/Tél:\s*([0-9+\s]+)/)?.[1] || '').replace(/\s+/g, '')}?text=${encodeURIComponent(
+                            `Bonjour ${order.customerName}, votre commande ${order.id} sur ZoneStore (${order.total.toFixed(2)} DT) est bien confirmée ! Statut : ${order.status}.`
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[#25D366] text-white hover:opacity-90"
+                        >
+                          WhatsApp
+                        </a>
+                        <select
+                          value={order.status}
+                          onChange={(e) => onUpdateOrderStatus(order.id, e.target.value as OrderStatus)}
+                          className="px-3 py-1.5 rounded-full text-xs font-medium border border-neutral-200 bg-neutral-50 cursor-pointer"
+                        >
+                          <option value="En attente">En attente</option>
+                          <option value="Expédiée">Expédiée</option>
+                          <option value="Livrée">Livrée</option>
+                          <option value="Annulée">Annulée</option>
+                        </select>
+                        <button
+                          onClick={() => handleSoftDeleteOrder(order.id)}
+                          className="p-1.5 text-neutral-400 hover:text-red-600 cursor-pointer"
+                          title="Mettre à la corbeille (30 jours)"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => handleRestoreOrder(order.id)}
+                          className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                        >
+                          Restaurer
+                        </button>
+                        <button
+                          onClick={() => handleHardDeleteOrder(order.id)}
+                          className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-red-600 text-white hover:bg-red-700 cursor-pointer"
+                        >
+                          Supprimer
+                        </button>
+                      </div>
                     )}
                   </div>
-                  <p className="text-sm font-medium">{order.customerName} · {order.customerEmail}</p>
-                  <p className="text-xs text-neutral-500">{order.customerAddress}</p>
-                  <div className="pt-2 flex flex-wrap gap-2">
-                    {order.items.map((item, idx) => (
-                      <span key={idx} className="px-2.5 py-1 rounded-lg bg-neutral-100 text-xs">
-                        {item.quantity}x {item.name}
-                      </span>
-                    ))}
-                  </div>
                 </div>
-                <div className="flex items-center justify-between md:flex-col md:items-end gap-3">
-                  <span className="font-display text-xl font-bold">{order.total.toFixed(2)} DT</span>
-                  <div className="flex items-center gap-2">
-                    <a
-                      href={`mailto:${order.customerEmail}?subject=${encodeURIComponent(
-                        `Confirmation de votre commande ${order.id} — ZoneStore`
-                      )}&body=${encodeURIComponent(
-                        `Bonjour ${order.customerName},\n\nVotre commande ${order.id} sur ZoneStore (${order.total.toFixed(2)} DT) est bien confirmée !\nStatut actuel : ${order.status}.\n\nMerci pour votre confiance,\nL'équipe ZoneStore`
-                      )}`}
-                      className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[#0A0A0A] text-white hover:bg-neutral-800"
-                    >
-                      Email
-                    </a>
-                    <a
-                      href={`https://wa.me/${(order.customerAddress.match(/Tél:\s*([0-9+\s]+)/)?.[1] || '').replace(/\s+/g, '')}?text=${encodeURIComponent(
-                        `Bonjour ${order.customerName}, votre commande ${order.id} sur ZoneStore (${order.total.toFixed(2)} DT) est bien confirmée ! Statut : ${order.status}.`
-                      )}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-full text-xs font-semibold bg-[#25D366] text-white hover:opacity-90"
-                    >
-                      WhatsApp
-                    </a>
-                    <select
-                      value={order.status}
-                      onChange={(e) => onUpdateOrderStatus(order.id, e.target.value as OrderStatus)}
-                      className="px-3 py-1.5 rounded-full text-xs font-medium border border-neutral-200 bg-neutral-50 cursor-pointer"
-                    >
-                      <option value="En attente">En attente</option>
-                      <option value="Expédiée">Expédiée</option>
-                      <option value="Livrée">Livrée</option>
-                      <option value="Annulée">Annulée</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}

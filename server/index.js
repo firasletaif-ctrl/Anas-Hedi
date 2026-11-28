@@ -386,6 +386,21 @@ app.patch('/api/orders/:id', requireAdmin, async (req, res) => {
   res.json(updated);
 });
 
+app.delete('/api/orders/:id', requireAdmin, async (req, res) => {
+  await db.softDeleteOrder(req.params.id);
+  res.json({ success: true });
+});
+
+app.post('/api/orders/:id/restore', requireAdmin, async (req, res) => {
+  await db.restoreOrder(req.params.id);
+  res.json({ success: true });
+});
+
+app.delete('/api/orders/:id/permanent', requireAdmin, async (req, res) => {
+  await db.hardDeleteOrder(req.params.id);
+  res.json({ success: true });
+});
+
 // Backup Export/Import ZIP
 app.get('/api/backup/export', requireAdmin, async (req, res) => {
   const data = await db.exportAll();
