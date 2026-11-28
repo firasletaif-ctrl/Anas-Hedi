@@ -170,45 +170,70 @@ app.get('/api/orders/:id/receipt.pdf', async (req, res) => {
   const order = await db.trackOrder(String(req.params.id || '').trim().toUpperCase());
   if (!order) return res.status(404).send('Commande introuvable');
 
-  const doc = new PDFDocument({ margin: 40, size: 'A5' });
+  const doc = new PDFDocument({ margin: 36, size: 'A5' });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="Recu-${order.id}.pdf"`);
   doc.pipe(res);
 
-  doc.fontSize(20).font('Helvetica-Bold').text('ZONESTORE', { align: 'center' });
-  doc.fontSize(10).font('Helvetica').fillColor('#666666').text(`Reçu officiel · ${order.id}`, { align: 'center' });
-  doc.text(new Date(order.createdAt).toLocaleString('fr-FR'), { align: 'center' });
-  doc.moveDown(1);
+  // Dark Pro Header Banner
+  doc.rect(0, 0, doc.page.width, 82).fill('#0A0A0A');
+  doc.fillColor('#FFFFFF').fontSize(20).font('Helvetica-Bold').text('ZONESTORE', 36, 24);
+  doc.fontSize(9).font('Helvetica').fillColor('#A1A1AA').text('REÇU OFFICIEL / FACTURE', 36, 49);
+  doc.fillColor('#FFFFFF').fontSize(12).font('Helvetica-Bold').text(order.id, 36, 26, { align: 'right', width: doc.page.width - 72 });
+  doc.fontSize(8.5).font('Helvetica').fillColor('#A1A1AA').text(new Date(order.createdAt).toLocaleString('fr-FR'), 36, 44, { align: 'right', width: doc.page.width - 72 });
 
-  doc.fillColor('#000000').fontSize(10).font('Helvetica-Bold').text('Client : ', { continued: true }).font('Helvetica').text(order.customerName);
-  doc.font('Helvetica-Bold').text('Adresse : ', { continued: true }).font('Helvetica').text(order.customerAddress);
-  doc.moveDown(1);
+  // Client Info Box
+  doc.fillColor('#0A0A0A');
+  const infoY = 102;
+  doc.roundedRect(36, infoY, doc.page.width - 72, 54, 6).fillAndStroke('#F9FAFB', '#E5E7EB');
+  doc.fillColor('#6B7280').fontSize(8).font('Helvetica-Bold').text('CLIENT', 48, infoY + 10);
+  doc.fillColor('#111827').fontSize(10).font('Helvetica-Bold').text(order.customerName, 48, infoY + 21);
+  doc.fillColor('#4B5563').fontSize(8.5).font('Helvetica').text(order.customerAddress, 48, infoY + 35, { width: doc.page.width - 96, ellipsis: true });
 
-  doc.moveTo(40, doc.y).lineTo(380, doc.y).stroke('#cccccc');
-  doc.moveDown(0.7);
+  // Table Header
+  let y = 176;
+  doc.rect(36, y, doc.page.width - 72, 22).fill('#F3F4F6');
+  doc.fillColor('#374151').fontSize(8).font('Helvetica-Bold');
+  doc.text('ARTICLE', 44, y + 7);
+  doc.text('QTÉ', 235, y + 7, { width: 35, align: 'center' });
+  doc.text('TOTAL', 280, y + 7, { width: doc.page.width - 324, align: 'right' });
 
+  y += 28;
   for (const item of order.items) {
-    doc.fontSize(10).font('Helvetica').text(`${item.quantity}x ${item.name}`, 40, doc.y, { continued: true });
-    doc.text(`${(item.price * item.quantity).toFixed(2)} DT`, { align: 'right' });
-    doc.moveDown(0.3);
+    doc.fillColor('#111827').fontSize(9.5).font('Helvetica').text(item.name, 44, y, { width: 185 });
+    doc.text(String(item.quantity), 235, y, { width: 35, align: 'center' });
+    doc.font('Helvetica-Bold').text(`${(item.price * item.quantity).toFixed(2)} DT`, 280, y, { width: doc.page.width - 324, align: 'right' });
+    y += 20;
+    doc.moveTo(36, y - 4).lineTo(doc.page.width - 36, y - 4).stroke('#F3F4F6');
   }
 
   if (order.promoCode) {
-    doc.fillColor('#16a34a').text(`Code promo (${order.promoCode})`, 40, doc.y, { continued: true });
-    doc.text(`-${Number(order.discountAmount || 0).toFixed(2)} DT`, { align: 'right' });
-    doc.fillColor('#000000');
+    y += 4;
+    doc.fillColor('#16A34A').fontSize(9).font('Helvetica').text(`Code promo (${order.promoCode})`, 44, y);
+    doc.font('Helvetica-Bold').text(`-${Number(order.discountAmount || 0).toFixed(2)} DT`, 280, y, { width: doc.page.width - 324, align: 'right' });
+    y += 18;
   }
 
-  doc.moveDown(0.5);
-  doc.moveTo(40, doc.y).lineTo(380, doc.y).stroke('#cccccc');
-  doc.moveDown(0.7);
+  // Total Box
+  y += 8;
+  doc.roundedRect(36, y, doc.page.width - 72, 34, 6).fill('#0A0A0A');
+  doc.fillColor('#FFFFFF').fontSize(10).font('Helvetica-Bold').text('TOTAL PAYÉ', 48, y + 11);
+  doc.fontSize(13).text(`${order.total.toFixed(2)} DT`, 200, y + 9, { width: doc.page.width - 248, align: 'right' });
 
-  doc.fontSize(13).font('Helvetica-Bold').text('TOTAL PAYÉ', 40, doc.y, { continued: true });
-  doc.text(`${order.total.toFixed(2)} DT`, { align: 'right' });
+  // Official Stamp (Tampon) at bottom right
+  const stampX = doc.page.width - 105;
+  const stampY = Math.min(y + 95, doc.page.height - 75);
+  doc.save();
+  doc.rotate(-12, { origin: [stampX, stampY] });
+  doc.circle(stampX, stampY, 36).lineWidth(2).stroke('#16A34A');
+  doc.circle(stampX, stampY, 31).lineWidth(0.8).stroke('#16A34A');
+  doc.fillColor('#16A34A').fontSize(7).font('Helvetica-Bold').text('ZONESTORE', stampX - 30, stampY - 14, { width: 60, align: 'center' });
+  doc.fontSize(8.5).text('CERTIFIÉ', stampX - 30, stampY - 3, { width: 60, align: 'center' });
+  doc.fontSize(6.5).font('Helvetica').text('29 423 740', stampX - 30, stampY + 9, { width: 60, align: 'center' });
+  doc.restore();
 
-  doc.moveDown(2);
-  doc.fontSize(9).font('Helvetica').fillColor('#666666').text('Merci pour votre confiance !', { align: 'center' });
-  doc.text('Contact ZoneStore : 29 423 740', { align: 'center' });
+  // Footer
+  doc.fillColor('#6B7280').fontSize(8).font('Helvetica').text('Merci pour votre confiance · Contact : 29 423 740', 36, doc.page.height - 38, { align: 'center', width: doc.page.width - 72 });
   doc.end();
 });
 
