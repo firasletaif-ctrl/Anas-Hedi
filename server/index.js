@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import AdmZip from 'adm-zip';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
+import PDFDocument from 'pdfkit';
 import * as db from './db-adapter.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -165,6 +166,52 @@ app.get('/api/orders/track/:id', async (req, res) => {
   res.json(order);
 });
 
+app.get('/api/orders/:id/receipt.pdf', async (req, res) => {
+  const order = await db.trackOrder(String(req.params.id || '').trim().toUpperCase());
+  if (!order) return res.status(404).send('Commande introuvable');
+
+  const doc = new PDFDocument({ margin: 40, size: 'A5' });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="Recu-${order.id}.pdf"`);
+  doc.pipe(res);
+
+  doc.fontSize(20).font('Helvetica-Bold').text('ZONESTORE', { align: 'center' });
+  doc.fontSize(10).font('Helvetica').fillColor('#666666').text(`Reçu officiel · ${order.id}`, { align: 'center' });
+  doc.text(new Date(order.createdAt).toLocaleString('fr-FR'), { align: 'center' });
+  doc.moveDown(1);
+
+  doc.fillColor('#000000').fontSize(10).font('Helvetica-Bold').text('Client : ', { continued: true }).font('Helvetica').text(order.customerName);
+  doc.font('Helvetica-Bold').text('Adresse : ', { continued: true }).font('Helvetica').text(order.customerAddress);
+  doc.moveDown(1);
+
+  doc.moveTo(40, doc.y).lineTo(380, doc.y).stroke('#cccccc');
+  doc.moveDown(0.7);
+
+  for (const item of order.items) {
+    doc.fontSize(10).font('Helvetica').text(`${item.quantity}x ${item.name}`, 40, doc.y, { continued: true });
+    doc.text(`${(item.price * item.quantity).toFixed(2)} DT`, { align: 'right' });
+    doc.moveDown(0.3);
+  }
+
+  if (order.promoCode) {
+    doc.fillColor('#16a34a').text(`Code promo (${order.promoCode})`, 40, doc.y, { continued: true });
+    doc.text(`-${Number(order.discountAmount || 0).toFixed(2)} DT`, { align: 'right' });
+    doc.fillColor('#000000');
+  }
+
+  doc.moveDown(0.5);
+  doc.moveTo(40, doc.y).lineTo(380, doc.y).stroke('#cccccc');
+  doc.moveDown(0.7);
+
+  doc.fontSize(13).font('Helvetica-Bold').text('TOTAL PAYÉ', 40, doc.y, { continued: true });
+  doc.text(`${order.total.toFixed(2)} DT`, { align: 'right' });
+
+  doc.moveDown(2);
+  doc.fontSize(9).font('Helvetica').fillColor('#666666').text('Merci pour votre confiance !', { align: 'center' });
+  doc.text('Contact ZoneStore : 29 423 740', { align: 'center' });
+  doc.end();
+});
+
 app.get('/api/orders', requireAdmin, async (req, res) => {
   res.json(await db.getOrders());
 });
@@ -232,6 +279,9 @@ async function sendOrderWhatsApp(order) {
     .map((i) => `• ${i.quantity}x ${i.name} — ${(i.price * i.quantity).toFixed(2)} DT`)
     .join('\n');
 
+  const baseUrl = process.env.SITE_URL || process.env.RENDER_EXTERNAL_URL || '';
+  const pdfUrl = baseUrl ? `${baseUrl}/api/orders/${order.id}/receipt.pdf` : '';
+
   const message =
     `Merci pour votre achat chez *ZoneStore*, ${order.customerName} !\n\n` +
     `*Reçu de commande : ${order.id}*\n` +
@@ -239,7 +289,8 @@ async function sendOrderWhatsApp(order) {
     (order.promoCode ? `Promo (${order.promoCode}) : -${Number(order.discountAmount || 0).toFixed(2)} DT\n` : '') +
     `\n*Total : ${order.total.toFixed(2)} DT*\n` +
     `Livraison : ${order.customerAddress}\n\n` +
-    `Vous pouvez suivre votre commande à tout moment sur notre site avec le numéro *${order.id}*.`;
+    (pdfUrl ? `Votre reçu PDF : ${pdfUrl}\n` : '') +
+    `Besoin d'aide ? Contactez-nous au *29 423 740*.`;
 
   const kapsoKey = process.env.KAPSO_API_KEY;
   const waToken = process.env.WHATSAPP_TOKEN;
@@ -267,6 +318,23 @@ async function sendOrderWhatsApp(order) {
         text: { body: message },
       }),
     });
+
+    if (pdfUrl) {
+      await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          to: phone,
+          type: 'document',
+          document: {
+            link: pdfUrl,
+            filename: `Recu-${order.id}.pdf`,
+            caption: `Reçu ZoneStore — ${order.id}`,
+          },
+        }),
+      });
+    }
   } catch (err) {
     console.error('Erreur envoi WhatsApp:', err.message);
   }
