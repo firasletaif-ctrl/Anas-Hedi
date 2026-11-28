@@ -222,6 +222,56 @@ async function sendOrderConfirmationEmail(order) {
   }
 }
 
+async function sendOrderWhatsApp(order) {
+  const rawPhone = order.customerAddress?.match(/Tél:\s*([0-9+\s-]+)/)?.[1] || '';
+  let phone = rawPhone.replace(/[^0-9]/g, '');
+  if (!phone) return;
+  if (phone.length === 8) phone = `216${phone}`; // Tunisia default country code
+
+  const itemsText = order.items
+    .map((i) => `• ${i.quantity}x ${i.name} — ${(i.price * i.quantity).toFixed(2)} DT`)
+    .join('\n');
+
+  const message =
+    `Merci pour votre achat chez *ZoneStore*, ${order.customerName} !\n\n` +
+    `*Reçu de commande : ${order.id}*\n` +
+    `${itemsText}\n` +
+    (order.promoCode ? `Promo (${order.promoCode}) : -${Number(order.discountAmount || 0).toFixed(2)} DT\n` : '') +
+    `\n*Total : ${order.total.toFixed(2)} DT*\n` +
+    `Livraison : ${order.customerAddress}\n\n` +
+    `Vous pouvez suivre votre commande à tout moment sur notre site avec le numéro *${order.id}*.`;
+
+  const kapsoKey = process.env.KAPSO_API_KEY;
+  const waToken = process.env.WHATSAPP_TOKEN;
+  const phoneNumberId = process.env.KAPSO_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_NUMBER_ID;
+
+  if (!phoneNumberId || (!kapsoKey && !waToken)) return;
+
+  const url = kapsoKey
+    ? `https://api.kapso.ai/meta/whatsapp/v21.0/${phoneNumberId}/messages`
+    : `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`;
+
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(kapsoKey ? { 'X-API-Key': kapsoKey } : { Authorization: `Bearer ${waToken}` }),
+  };
+
+  try {
+    await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: phone,
+        type: 'text',
+        text: { body: message },
+      }),
+    });
+  } catch (err) {
+    console.error('Erreur envoi WhatsApp:', err.message);
+  }
+}
+
 app.post('/api/orders', async (req, res) => {
   const { customerName, customerEmail, customerAddress, items, promoCode } = req.body;
   if (!customerName || !customerEmail || !customerAddress || !Array.isArray(items) || items.length === 0) {
@@ -230,6 +280,7 @@ app.post('/api/orders', async (req, res) => {
   try {
     const createdOrder = await db.placeOrder({ customerName, customerEmail, customerAddress, items, promoCode });
     sendOrderConfirmationEmail(createdOrder);
+    sendOrderWhatsApp(createdOrder);
     res.status(201).json(createdOrder);
   } catch (err) {
     res.status(400).json({ error: err.message });
