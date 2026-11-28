@@ -52,7 +52,8 @@ export function printReceipt(order: Order) {
           .stamp-title { font-size: 9px; font-weight: 800; letter-spacing: 0.08em; }
           .stamp-mid { font-size: 11px; font-weight: 900; margin: 2px 0; }
           .stamp-num { font-size: 8px; font-weight: 600; }
-          @media print { body { padding: 0; } .card { border: none; } }
+          @page { size: A4; margin: 10mm; }
+          @media print { body { padding: 0; } .card { border: none; page-break-inside: avoid; break-inside: avoid; } }
         </style>
       </head>
       <body>
