@@ -170,7 +170,7 @@ app.get('/api/orders/:id/receipt.pdf', async (req, res) => {
   const order = await db.trackOrder(String(req.params.id || '').trim().toUpperCase());
   if (!order) return res.status(404).send('Commande introuvable');
 
-  const doc = new PDFDocument({ margin: 36, size: 'A5' });
+  const doc = new PDFDocument({ margin: 36, size: 'A4' });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="Recu-${order.id}.pdf"`);
   doc.pipe(res);
