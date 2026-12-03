@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import {
   X,
   Trash2,
@@ -14,9 +14,15 @@ import {
   Phone,
   Printer,
 } from 'lucide-react';
-import { CartItem, Order, Product } from '../types';
-import { AddressMapPicker } from './AddressMapPicker';
+import { CartItem, CheckoutResult, Order, Product } from '../types';
+import { parseProductImages } from '../utils/productImages';
+import { ApiError, apiFetch, errorMessage } from '../utils/api';
 import { printReceipt } from '../utils/printReceipt';
+import { useDialog } from '../utils/useDialog';
+import site from '../../shared/site.json';
+
+// Leaflet is only needed at the delivery step: load it on demand.
+const AddressMapPicker = lazy(() => import('./AddressMapPicker'));
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -28,9 +34,10 @@ interface CartDrawerProps {
   onCheckout: (customer: {
     name: string;
     email: string;
+    phone: string;
     address: string;
     promoCode?: string;
-  }) => Promise<Order | null>;
+  }) => Promise<CheckoutResult>;
 }
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({
@@ -57,6 +64,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [error, setError] = useState('');
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
 
+  const handleClose = () => {
+    if (step === 'success') {
+      setStep('cart');
+      setCompletedOrder(null);
+    }
+    onClose();
+  };
+
+  const dialogRef = useDialog(isOpen, handleClose);
+
   if (!isOpen) return null;
 
   const getEffectivePrice = (p: Product) => {
@@ -78,20 +95,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setPromoError('');
     if (!promoInput.trim()) return;
     try {
-      const res = await fetch('/api/promos/validate', {
+      const data = await apiFetch<{ code: string; discountPercent: number }>('/api/promos/validate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: promoInput.trim() }),
+        body: { code: promoInput.trim() },
       });
-      if (!res.ok) {
-        setPromoError('Code promo invalide ou expiré');
-        setAppliedPromo(null);
-        return;
-      }
-      const data = await res.json();
       setAppliedPromo(data);
-    } catch {
-      setPromoError('Erreur de vérification');
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoError(
+        err instanceof ApiError && err.status === 404 ? 'Code promo invalide ou expiré' : errorMessage(err)
+      );
     }
   };
 
@@ -99,16 +112,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     e.preventDefault();
     setError('');
     setSubmitting(true);
-    const fullAddress = phone ? `${address} (Tél: ${phone})` : address;
-    const created = await onCheckout({
+    const result = await onCheckout({
       name,
       email,
-      address: fullAddress,
+      phone,
+      address,
       promoCode: appliedPromo?.code,
     });
     setSubmitting(false);
-    if (created) {
-      setCompletedOrder(created);
+    if (result.ok) {
+      setCompletedOrder(result.order);
       setStep('success');
       setName('');
       setPhone('');
@@ -117,16 +130,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       setAppliedPromo(null);
       setPromoInput('');
     } else {
-      setError('Erreur lors de la commande. Vérifiez le stock.');
+      setError(result.error);
     }
-  };
-
-  const handleClose = () => {
-    if (step === 'success') {
-      setStep('cart');
-      setCompletedOrder(null);
-    }
-    onClose();
   };
 
   return (
@@ -135,6 +140,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       onClick={handleClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Panier"
         className={`w-full max-w-md h-full shadow-2xl flex flex-col justify-between border-l ${
           isDark
             ? 'bg-[#111115] border-white/10 text-white'
@@ -159,6 +168,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </div>
             <button
               onClick={handleClose}
+              aria-label="Fermer le panier"
               className="p-1.5 rounded-full hover:bg-neutral-500/15 cursor-pointer"
             >
               <X className="w-5 h-5" />
@@ -221,24 +231,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   }`}
                 >
                   <div className="flex justify-between font-bold border-b border-dashed border-neutral-400/30 pb-2">
-                    <span>REÇU ZONESTORE</span>
+                    <span>REÇU {site.brand.toUpperCase()}</span>
                     <span>{completedOrder.id}</span>
                   </div>
                   {completedOrder.items.map((it, idx) => (
                     <div key={idx} className="flex justify-between">
                       <span>{it.quantity}x {it.name}</span>
-                      <span>{(it.price * it.quantity).toFixed(2)} DT</span>
+                      <span>{(it.price * it.quantity).toFixed(2)} {site.currency}</span>
                     </div>
                   ))}
                   {completedOrder.promoCode && (
                     <div className="flex justify-between text-emerald-500">
                       <span>Promo ({completedOrder.promoCode})</span>
-                      <span>-{Number(completedOrder.discountAmount || 0).toFixed(2)} DT</span>
+                      <span>-{Number(completedOrder.discountAmount || 0).toFixed(2)} {site.currency}</span>
                     </div>
                   )}
                   <div className="flex justify-between font-bold text-sm border-t border-dashed border-neutral-400/30 pt-2">
                     <span>TOTAL</span>
-                    <span>{completedOrder.total.toFixed(2)} DT</span>
+                    <span>{completedOrder.total.toFixed(2)} {site.currency}</span>
                   </div>
                 </div>
               )}
@@ -294,8 +304,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     }`}
                   >
                     <img
-                      src={product.image}
-                      alt={product.name}
+                      src={parseProductImages(product.image)[0] || ''}
+                      alt=""
                       className="w-20 h-20 object-cover rounded-xl shrink-0 bg-neutral-900"
                     />
                     <div className="flex-1 flex flex-col justify-between">
@@ -305,13 +315,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             {product.name}
                           </h4>
                           <p className="text-xs text-neutral-400 mt-0.5">
-                            {price.toFixed(2)} DT / unité
+                            {price.toFixed(2)} {site.currency} / unité
                           </p>
                         </div>
                         <button
                           onClick={() => onRemove(product.id)}
                           className="text-neutral-400 hover:text-red-500 p-1 cursor-pointer h-fit"
                           title="Retirer"
+                          aria-label={`Retirer ${product.name} du panier`}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -327,6 +338,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         >
                           <button
                             onClick={() => onUpdateQty(product.id, quantity - 1)}
+                            aria-label={`Diminuer la quantité de ${product.name}`}
                             className="w-6 h-6 cursor-pointer font-semibold"
                           >
                             -
@@ -341,13 +353,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 Math.min(product.stock, quantity + 1)
                               )
                             }
+                            aria-label={`Augmenter la quantité de ${product.name}`}
                             className="w-6 h-6 cursor-pointer font-semibold"
                           >
                             +
                           </button>
                         </div>
                         <span className="font-display text-sm font-bold">
-                          {(price * quantity).toFixed(2)} DT
+                          {(price * quantity).toFixed(2)} {site.currency}
                         </span>
                       </div>
                     </div>
@@ -363,13 +376,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     : 'bg-neutral-50 border-neutral-200/70'
                 }`}
               >
-                <label className="block text-xs font-semibold mb-2">
+                <label htmlFor="promo-code" className="block text-xs font-semibold mb-2">
                   Code promo
                 </label>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
                     <Tag className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
+                      id="promo-code"
                       type="text"
                       value={promoInput}
                       onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
@@ -394,7 +408,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </button>
                 </div>
                 {promoError && (
-                  <p className="text-xs text-red-500 mt-1.5">{promoError}</p>
+                  <p role="alert" className="text-xs text-red-500 mt-1.5">{promoError}</p>
                 )}
                 {appliedPromo && (
                   <div className="flex items-center justify-between text-xs text-emerald-500 mt-2 font-medium">
@@ -419,7 +433,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           ) : (
             <form id="checkout-form" onSubmit={handleSubmit} className="space-y-4">
               {error && (
-                <div className="p-3 rounded-xl bg-red-500/15 text-red-500 text-xs font-medium">
+                <div role="alert" className="p-3 rounded-xl bg-red-500/15 text-red-500 text-xs font-medium">
                   {error}
                 </div>
               )}
@@ -434,7 +448,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               >
                 <div className="flex justify-between font-semibold">
                   <span>{totalItems} article(s)</span>
-                  <span>{total.toFixed(2)} DT</span>
+                  <span>{total.toFixed(2)} {site.currency}</span>
                 </div>
                 <div className="flex items-center gap-1.5 text-emerald-500">
                   <Truck className="w-3.5 h-3.5" />
@@ -443,14 +457,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-neutral-400 mb-1.5">
+                <label htmlFor="checkout-name" className="block text-xs font-medium text-neutral-400 mb-1.5">
                   Nom complet *
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
+                    id="checkout-name"
                     type="text"
                     required
+                    autoComplete="name"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Votre nom et prénom"
@@ -464,14 +480,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-neutral-400 mb-1.5">
+                <label htmlFor="checkout-phone" className="block text-xs font-medium text-neutral-400 mb-1.5">
                   Téléphone *
                 </label>
                 <div className="relative">
                   <Phone className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
+                    id="checkout-phone"
                     type="tel"
                     required
+                    autoComplete="tel"
+                    pattern="[0-9+() .-]{6,30}"
+                    title="Numéro de téléphone (chiffres, espaces, +)"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="Ex: 22 123 456"
@@ -485,14 +505,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-neutral-400 mb-1.5">
+                <label htmlFor="checkout-email" className="block text-xs font-medium text-neutral-400 mb-1.5">
                   Email *
                 </label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
+                    id="checkout-email"
                     type="email"
                     required
+                    autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="exemple@email.com"
@@ -506,17 +528,30 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-neutral-400 mb-1.5">
+                <span className="block text-xs font-medium text-neutral-400 mb-1.5">
                   Adresse de livraison *
-                </label>
+                </span>
                 <div className="mb-3">
-                  <AddressMapPicker isDark={isDark} onSelectAddress={(addr) => setAddress(addr)} />
+                  <Suspense
+                    fallback={
+                      <div
+                        className={`w-full h-44 rounded-2xl border animate-pulse ${
+                          isDark ? 'border-white/15 bg-white/5' : 'border-neutral-200 bg-neutral-100'
+                        }`}
+                      />
+                    }
+                  >
+                    <AddressMapPicker isDark={isDark} onSelectAddress={(addr) => setAddress(addr)} />
+                  </Suspense>
                 </div>
                 <div className="relative">
                   <MapPin className="w-4 h-4 text-neutral-400 absolute left-3.5 top-3" />
                   <textarea
+                    id="checkout-address"
+                    aria-label="Adresse de livraison"
                     required
                     rows={3}
+                    autoComplete="street-address"
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
                     placeholder="Ville, rue, numéro..."
@@ -544,13 +579,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             {appliedPromo && (
               <div className="flex items-center justify-between text-xs text-emerald-500 mb-1.5">
                 <span>Réduction ({appliedPromo.code})</span>
-                <span>-{promoDiscount.toFixed(2)} DT</span>
+                <span>-{promoDiscount.toFixed(2)} {site.currency}</span>
               </div>
             )}
             <div className="flex items-center justify-between mb-4">
               <span className="text-sm text-neutral-400">Total à payer</span>
               <span className="font-display text-2xl font-bold">
-                {total.toFixed(2)} DT
+                {total.toFixed(2)} {site.currency}
               </span>
             </div>
 
@@ -582,7 +617,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   type="submit"
                   form="checkout-form"
                   disabled={submitting}
-                  className={`flex-1 h-12 rounded-full text-sm font-semibold cursor-pointer transition-transform active:scale-95 ${
+                  className={`flex-1 h-12 rounded-full text-sm font-semibold cursor-pointer transition-transform active:scale-95 disabled:opacity-60 ${
                     isDark
                       ? 'bg-white text-[#09090B] hover:bg-zinc-200'
                       : 'bg-[#0A0A0A] text-white hover:bg-neutral-800'
@@ -595,7 +630,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
             <div className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-neutral-400">
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Commande sécurisée · ZoneStore</span>
+              <span>Commande sécurisée · {site.brand}</span>
             </div>
           </div>
         )}

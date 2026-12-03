@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ShoppingBag, Sun, Moon, Package } from 'lucide-react';
 import { Logo } from './components/Logo';
 import { Storefront } from './components/Storefront';
 import { SellerDashboard } from './components/SellerDashboard';
 import { CartDrawer } from './components/CartDrawer';
 import { OrderTrackerModal } from './components/OrderTrackerModal';
-import { Product, CartItem, Order, OrderStatus, PromoCode } from './types';
+import { Toast, type Notice } from './components/Toast';
+import { Product, CartItem, Order, OrderStatus, PromoCode, CheckoutResult } from './types';
+import { ApiError, apiFetch, errorMessage } from './utils/api';
+import site from '../shared/site.json';
 
 function isNightTime() {
   const hour = new Date().getHours();
@@ -15,6 +18,8 @@ function isNightTime() {
 function checkIsAdmin() {
   return window.location.pathname === '/admin' || window.location.hash === '#/admin';
 }
+
+const SESSION_EXPIRED = 'Votre session a expiré. Reconnectez-vous.';
 
 export function App() {
   const [isAdmin, setIsAdmin] = useState(checkIsAdmin);
@@ -28,6 +33,13 @@ export function App() {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isTrackerOpen, setIsTrackerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+
+  const showNotice = useCallback((type: Notice['type'], text: string) => {
+    setNotice({ type, text });
+  }, []);
+  const dismissNotice = useCallback(() => setNotice(null), []);
 
   useEffect(() => {
     const onRouteChange = () => setIsAdmin(checkIsAdmin());
@@ -39,70 +51,144 @@ export function App() {
     };
   }, []);
 
-  const fetchPublicProducts = async () => {
+  const endSession = useCallback((message?: string) => {
+    localStorage.removeItem('zs_admin_token');
+    setToken(null);
+    if (message) setNotice({ type: 'error', text: message });
+  }, []);
+
+  const fetchPublicProducts = useCallback(async () => {
     try {
-      const res = await fetch('/api/products');
-      if (res.ok) setProducts(await res.json());
+      setProducts(await apiFetch<Product[]>('/api/products'));
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(errorMessage(err));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const fetchAdminData = async (authToken: string) => {
-    const headers = { Authorization: `Bearer ${authToken}` };
-    const [prodRes, ordRes, promoRes] = await Promise.all([
-      fetch('/api/products?all=1', { headers }),
-      fetch('/api/orders', { headers }),
-      fetch('/api/promos', { headers }),
-    ]);
+  const fetchAdminData = useCallback(
+    async (authToken: string) => {
+      try {
+        const [productList, orderList, promoList] = await Promise.all([
+          apiFetch<Product[]>('/api/products?all=1', { token: authToken }),
+          apiFetch<Order[]>('/api/orders', { token: authToken }),
+          apiFetch<PromoCode[]>('/api/promos', { token: authToken }),
+        ]);
+        setProducts(productList);
+        setOrders(orderList);
+        setPromos(promoList);
+        setLoadError(null);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          endSession(SESSION_EXPIRED);
+          return;
+        }
+        const message = errorMessage(err);
+        setLoadError(message);
+        showNotice('error', message);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [endSession, showNotice]
+  );
 
-    if (prodRes.status === 401 || ordRes.status === 401) {
-      localStorage.removeItem('zs_admin_token');
-      setToken(null);
-      return;
-    }
-
-    if (prodRes.ok) setProducts(await prodRes.json());
-    if (ordRes.ok) setOrders(await ordRes.json());
-    if (promoRes.ok) setPromos(await promoRes.json());
-    setLoading(false);
-  };
-
-  const refreshData = async () => {
+  const refreshData = useCallback(async () => {
     if (isAdmin && token) {
       await fetchAdminData(token);
     } else {
       await fetchPublicProducts();
     }
-  };
+  }, [isAdmin, token, fetchAdminData, fetchPublicProducts]);
 
   useEffect(() => {
-    refreshData();
-  }, [isAdmin, token]);
+    void refreshData();
+  }, [refreshData]);
 
-  const handleLogin = async (email: string, password: string) => {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    if (!res.ok) return false;
-    const data = await res.json();
-    localStorage.setItem('zs_admin_token', data.token);
-    setToken(data.token);
-    return true;
+  /** Returns the admin to the login screen after a successful login. */
+  const handleLogin = async (email: string, password: string): Promise<string | null> => {
+    try {
+      const data = await apiFetch<{ token: string; email: string }>('/api/auth/login', {
+        method: 'POST',
+        body: { email, password },
+      });
+      localStorage.setItem('zs_admin_token', data.token);
+      setToken(data.token);
+      return null;
+    } catch (err) {
+      return errorMessage(err);
+    }
   };
 
   const handleLogout = async () => {
     if (token) {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      try {
+        await apiFetch('/api/auth/logout', { method: 'POST', token });
+      } catch {
+        // The session was already gone server-side: nothing else to do.
+      }
     }
-    localStorage.removeItem('zs_admin_token');
-    setToken(null);
+    endSession();
   };
+
+  /**
+   * Runs an admin request, refreshes the dashboard and reports failures.
+   * Resolves with an error message, or null on success.
+   */
+  const runAdminAction = useCallback(
+    async (action: () => Promise<unknown>, successMessage?: string): Promise<string | null> => {
+      try {
+        await action();
+        await refreshData();
+        if (successMessage) showNotice('success', successMessage);
+        return null;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          endSession(SESSION_EXPIRED);
+          return SESSION_EXPIRED;
+        }
+        const message = errorMessage(err);
+        showNotice('error', message);
+        return message;
+      }
+    },
+    [refreshData, showNotice, endSession]
+  );
+
+  const handleCreateProduct = (data: Omit<Product, 'id'>) =>
+    runAdminAction(
+      () => apiFetch('/api/products', { method: 'POST', token, body: data }),
+      'Produit ajouté.'
+    );
+
+  const handleUpdateProduct = (id: string, data: Partial<Product>, successMessage?: string) =>
+    runAdminAction(
+      () => apiFetch(`/api/products/${id}`, { method: 'PUT', token, body: data }),
+      successMessage
+    );
+
+  const handleDeleteProduct = (id: string) =>
+    runAdminAction(
+      () => apiFetch(`/api/products/${id}`, { method: 'DELETE', token }),
+      'Produit supprimé.'
+    );
+
+  const handleUpdateOrderStatus = (id: string, status: OrderStatus) =>
+    runAdminAction(() => apiFetch(`/api/orders/${id}`, { method: 'PATCH', token, body: { status } }));
+
+  const handleCreatePromo = (code: string, discountPercent: number) =>
+    runAdminAction(
+      () => apiFetch('/api/promos', { method: 'POST', token, body: { code, discountPercent } }),
+      'Code promo créé.'
+    );
+
+  const handleTogglePromo = (id: string, active: number) =>
+    runAdminAction(() => apiFetch(`/api/promos/${id}`, { method: 'PATCH', token, body: { active } }));
+
+  const handleDeletePromo = (id: string) =>
+    runAdminAction(() => apiFetch(`/api/promos/${id}`, { method: 'DELETE', token }), 'Code promo supprimé.');
 
   const handleAddToCart = (product: Product, quantity: number) => {
     setCart((prev) => {
@@ -130,21 +216,25 @@ export function App() {
     setCart((prev) => prev.filter((i) => i.product.id !== productId));
   };
 
-  const handleCheckout = async (customer: { name: string; email: string; address: string; promoCode?: string }) => {
+  const handleCheckout = async (customer: {
+    name: string;
+    email: string;
+    phone: string;
+    address: string;
+    promoCode?: string;
+  }): Promise<CheckoutResult> => {
     try {
-      const res = await fetch('/api/orders', {
+      const createdOrder = await apiFetch<Order>('/api/orders', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           customerName: customer.name,
           customerEmail: customer.email,
+          customerPhone: customer.phone,
           customerAddress: customer.address,
           promoCode: customer.promoCode,
           items: cart.map((i) => ({ productId: i.product.id, quantity: i.quantity })),
-        }),
+        },
       });
-      if (!res.ok) return null;
-      const createdOrder: Order = await res.json();
       try {
         const saved = JSON.parse(localStorage.getItem('zs_my_orders') || '[]');
         const updated = [createdOrder.id, ...saved.filter((id: string) => id !== createdOrder.id)].slice(0, 10);
@@ -153,51 +243,11 @@ export function App() {
         // ignore storage errors
       }
       setCart([]);
-      await refreshData();
-      return createdOrder;
-    } catch {
-      return null;
+      void refreshData();
+      return { ok: true, order: createdOrder };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
     }
-  };
-
-  const authHeaders = {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${token}`,
-  };
-
-  const handleCreateProduct = async (data: Omit<Product, 'id'>) => {
-    const res = await fetch('/api/products', { method: 'POST', headers: authHeaders, body: JSON.stringify(data) });
-    if (res.ok) await refreshData();
-  };
-
-  const handleUpdateProduct = async (id: string, data: Partial<Product>) => {
-    const res = await fetch(`/api/products/${id}`, { method: 'PUT', headers: authHeaders, body: JSON.stringify(data) });
-    if (res.ok) await refreshData();
-  };
-
-  const handleDeleteProduct = async (id: string) => {
-    const res = await fetch(`/api/products/${id}`, { method: 'DELETE', headers: authHeaders });
-    if (res.ok) await refreshData();
-  };
-
-  const handleUpdateOrderStatus = async (id: string, status: OrderStatus) => {
-    const res = await fetch(`/api/orders/${id}`, { method: 'PATCH', headers: authHeaders, body: JSON.stringify({ status }) });
-    if (res.ok) await refreshData();
-  };
-
-  const handleCreatePromo = async (code: string, discountPercent: number) => {
-    const res = await fetch('/api/promos', { method: 'POST', headers: authHeaders, body: JSON.stringify({ code, discountPercent }) });
-    if (res.ok) await refreshData();
-  };
-
-  const handleTogglePromo = async (id: string, active: number) => {
-    const res = await fetch(`/api/promos/${id}`, { method: 'PATCH', headers: authHeaders, body: JSON.stringify({ active }) });
-    if (res.ok) await refreshData();
-  };
-
-  const handleDeletePromo = async (id: string) => {
-    const res = await fetch(`/api/promos/${id}`, { method: 'DELETE', headers: authHeaders });
-    if (res.ok) await refreshData();
   };
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -237,6 +287,7 @@ export function App() {
 
               <button
                 onClick={() => setIsDark((d) => !d)}
+                aria-label={effectiveDark ? 'Passer en mode jour' : 'Passer en mode nuit'}
                 className={`p-2 rounded-full border cursor-pointer transition-colors ${
                   effectiveDark ? 'border-white/15 text-zinc-300 hover:text-white' : 'border-neutral-200 text-neutral-600 hover:text-[#0A0A0A]'
                 }`}
@@ -247,6 +298,7 @@ export function App() {
 
               <button
                 onClick={() => setIsCartOpen(true)}
+                aria-label={`Ouvrir le panier (${cartCount} article${cartCount > 1 ? 's' : ''})`}
                 className={`relative inline-flex items-center gap-2 px-4 py-2 rounded-full border text-xs font-semibold cursor-pointer ${
                   effectiveDark
                     ? 'border-white/15 bg-white/5 text-white hover:border-white/30'
@@ -272,6 +324,19 @@ export function App() {
       <main className="flex-1">
         {loading ? (
           <div className="py-32 text-center text-sm text-neutral-400">Chargement...</div>
+        ) : loadError && products.length === 0 ? (
+          <div className="py-32 px-4 text-center space-y-4">
+            <p className="text-sm text-neutral-500">{loadError}</p>
+            <button
+              onClick={() => {
+                setLoading(true);
+                void refreshData();
+              }}
+              className="px-5 py-2.5 rounded-full bg-[#0A0A0A] text-white text-sm font-semibold cursor-pointer"
+            >
+              Réessayer
+            </button>
+          </div>
         ) : isAdmin ? (
           <SellerDashboard
             token={token}
@@ -299,7 +364,7 @@ export function App() {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <Logo isDark={effectiveDark} />
           <p className="text-xs text-neutral-400">
-            © {new Date().getFullYear()} ZoneStore. Tous droits réservés.
+            © {new Date().getFullYear()} {site.brand}. Tous droits réservés.
           </p>
         </div>
       </footer>
@@ -319,6 +384,8 @@ export function App() {
         isDark={effectiveDark}
         onClose={() => setIsTrackerOpen(false)}
       />
+
+      <Toast notice={notice} onDismiss={dismissNotice} />
     </div>
   );
 }

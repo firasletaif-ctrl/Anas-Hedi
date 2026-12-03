@@ -1,4 +1,5 @@
 import React from 'react';
+import site from '../../shared/site.json';
 
 interface LogoProps {
   isDark?: boolean;
@@ -36,7 +37,7 @@ export const Logo: React.FC<LogoProps> = ({ isDark = false, className = '' }) =>
             isDark ? 'text-white' : 'text-[#0A0A0A]'
           }`}
         >
-          ZoneStore
+          {site.brand}
         </span>
       </div>
     </div>
