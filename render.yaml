@@ -3,8 +3,30 @@ services:
     name: zonestore
     runtime: node
     plan: free
-    buildCommand: npm install --include=dev && npm run build
+    # NODE_VERSION pins the runtime to the version the tests run on.
+    buildCommand: npm ci && npm run build
     startCommand: npm start
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: 22.22.0
+      # Render injects PORT itself; the app reads it.
+      # PostgreSQL is strongly recommended: the SQLite file lives on an
+      # ephemeral disk and is lost on every redeploy. Create a Render
+      # PostgreSQL instance (or Neon / Supabase) and paste its URL here.
+      - key: DATABASE_URL
+        sync: false
+      # false for Render's internal database URL, true for an external one.
+      - key: DATABASE_SSL
+        value: false
+      # First deploy: Render asks for these two values. The password published
+      # in the Git history (ZoneStore2026!) is refused by the server.
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Public URL, used for the PDF receipt links sent to customers.
+      - key: SITE_URL
+        sync: false

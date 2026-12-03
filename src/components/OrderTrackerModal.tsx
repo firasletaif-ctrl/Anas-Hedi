@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Search, Package, Truck, CheckCircle2, Clock, Printer } from 'lucide-react';
 import { Order } from '../types';
 import { printReceipt } from '../utils/printReceipt';
+import { ApiError, apiFetch, errorMessage } from '../utils/api';
+import { useDialog } from '../utils/useDialog';
+import site from '../../shared/site.json';
 
 interface OrderTrackerModalProps {
   isOpen: boolean;
@@ -22,17 +25,21 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
   const [error, setError] = useState('');
   const [recentIds, setRecentIds] = useState<string[]>([]);
 
+  const dialogRef = useDialog(isOpen, onClose);
+
   const fetchOrder = async (idToFetch: string) => {
-    if (!idToFetch.trim()) return;
+    const id = idToFetch.trim();
+    if (!id) return;
     setLoading(true);
     setError('');
     setOrder(null);
     try {
-      const res = await fetch(`/api/orders/track/${encodeURIComponent(idToFetch.trim())}`);
-      if (!res.ok) {
-        // Remove deleted/non-existent order ID from localStorage recent list
+      setOrder(await apiFetch<Order>(`/api/orders/track/${encodeURIComponent(id)}`));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        // Forget order references that no longer exist.
         setRecentIds((prev) => {
-          const updated = prev.filter((id) => id !== idToFetch);
+          const updated = prev.filter((saved) => saved !== id);
           try {
             localStorage.setItem('zs_my_orders', JSON.stringify(updated));
           } catch {
@@ -42,25 +49,21 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
         });
         setError('Aucune commande trouvée avec ce numéro.');
       } else {
-        setOrder(await res.json());
+        setError(errorMessage(err));
       }
-    } catch {
-      setError('Erreur de connexion.');
     } finally {
       setLoading(false);
     }
   };
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!isOpen) return;
     try {
       const saved = JSON.parse(localStorage.getItem('zs_my_orders') || '[]');
-      if (Array.isArray(saved)) {
+      if (Array.isArray(saved) && saved.length > 0) {
         setRecentIds(saved);
-        if (saved.length > 0 && !order) {
-          setOrderId(saved[0]);
-          fetchOrder(saved[0]);
-        }
+        setOrderId(saved[0]);
+        void fetchOrder(saved[0]);
       }
     } catch {
       // ignore
@@ -83,6 +86,10 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Suivi de commande"
         className={`w-full max-w-lg rounded-3xl border p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto ${
           isDark
             ? 'bg-[#121216] border-white/15 text-white'
@@ -97,6 +104,7 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
           </div>
           <button
             onClick={onClose}
+            aria-label="Fermer le suivi"
             className="p-1.5 rounded-full hover:bg-neutral-500/15 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -110,7 +118,8 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
               type="text"
               value={orderId}
               onChange={(e) => setOrderId(e.target.value.toUpperCase())}
-              placeholder="Numéro de commande (ex: ORD-1001)"
+              placeholder="Numéro de commande (ex: ORD-4K7M2Q9XTP)"
+              aria-label="Numéro de commande"
               className={`w-full pl-10 pr-4 py-2.5 rounded-xl border text-sm uppercase focus:outline-none ${
                 isDark
                   ? 'bg-white/5 border-white/15 text-white'
@@ -121,10 +130,10 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
           <button
             type="submit"
             disabled={loading}
-            className={`px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer ${
+            className={`px-5 py-2.5 rounded-xl text-sm font-semibold cursor-pointer disabled:opacity-60 ${
               isDark
-                ? 'bg-white text-[#09090B] hover:bg-zinc-200'
-                : 'bg-[#0A0A0A] text-white hover:bg-neutral-800'
+                ? 'bg-white text-[#09090B]'
+                : 'bg-[#0A0A0A] text-white'
             }`}
           >
             {loading ? '...' : 'Suivre'}
@@ -143,7 +152,7 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
                   type="button"
                   onClick={() => {
                     setOrderId(id);
-                    fetchOrder(id);
+                    void fetchOrder(id);
                   }}
                   className={`px-3 py-1 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
                     order?.id === id
@@ -163,7 +172,7 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
         )}
 
         {error && (
-          <div className="p-3.5 rounded-xl bg-red-500/15 text-red-500 text-xs font-medium mb-4">
+          <div role="alert" className="p-3.5 rounded-xl bg-red-500/15 text-red-500 text-xs font-medium mb-4">
             {error}
           </div>
         )}
@@ -214,7 +223,7 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
             >
               <div className="flex justify-between items-center border-b border-dashed border-neutral-400/30 pb-3">
                 <div>
-                  <p className="font-bold text-sm">ZONESTORE — REÇU</p>
+                  <p className="font-bold text-sm">{site.brand.toUpperCase()} — REÇU</p>
                   <p className="text-neutral-400">
                     {new Date(order.createdAt).toLocaleString('fr-FR')}
                   </p>
@@ -233,7 +242,7 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
                     <span>
                       {item.quantity}x {item.name}
                     </span>
-                    <span>{(item.price * item.quantity).toFixed(2)} DT</span>
+                    <span>{(item.price * item.quantity).toFixed(2)} {site.currency}</span>
                   </div>
                 ))}
               </div>
@@ -241,13 +250,13 @@ export const OrderTrackerModal: React.FC<OrderTrackerModalProps> = ({
               {order.promoCode && (
                 <div className="flex justify-between text-emerald-500">
                   <span>Promo ({order.promoCode})</span>
-                  <span>-{Number(order.discountAmount || 0).toFixed(2)} DT</span>
+                  <span>-{Number(order.discountAmount || 0).toFixed(2)} {site.currency}</span>
                 </div>
               )}
 
               <div className="border-t border-dashed border-neutral-400/30 pt-3 flex justify-between font-bold text-sm">
                 <span>TOTAL PAYÉ</span>
-                <span>{order.total.toFixed(2)} DT</span>
+                <span>{order.total.toFixed(2)} {site.currency}</span>
               </div>
             </div>
 

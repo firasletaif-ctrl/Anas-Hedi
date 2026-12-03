@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search,
   ShoppingBag,
-  X,
   Check,
   Package,
   ArrowRight,
@@ -12,6 +11,24 @@ import {
 } from 'lucide-react';
 import { Product, Category } from '../types';
 import { parseProductImages } from '../utils/productImages';
+import site from '../../shared/site.json';
+
+/** Shown when a product has no picture or its URL fails to load. */
+const PLACEHOLDER_IMAGE =
+  "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='600' height='600'><rect width='100%' height='100%' fill='%2327272a'/><text x='50%' y='50%' fill='%23a1a1aa' font-family='sans-serif' font-size='28' text-anchor='middle' dominant-baseline='middle'>ZoneStore</text></svg>";
+
+/** Activates a clickable card from the keyboard (Enter or Space). */
+function activateOnKey(event: React.KeyboardEvent, action: () => void) {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    action();
+  }
+}
+
+function handleImageError(event: React.SyntheticEvent<HTMLImageElement>) {
+  const image = event.currentTarget;
+  if (image.src !== PLACEHOLDER_IMAGE) image.src = PLACEHOLDER_IMAGE;
+}
 
 interface StorefrontProps {
   products: Product[];
@@ -98,8 +115,9 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
               isDark ? 'bg-zinc-900 border-white/10' : 'bg-neutral-100 border-neutral-200'
             }`}>
               <img
-                src={mainImage}
+                src={mainImage || PLACEHOLDER_IMAGE}
                 alt={selectedProduct.name}
+                onError={handleImageError}
                 className="w-full h-full object-cover"
               />
             </div>
@@ -110,6 +128,7 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
                   <button
                     key={idx}
                     type="button"
+                    aria-label={`Voir l'image ${idx + 1} de ${selectedProduct.name}`}
                     onClick={() => setActiveImageIdx(idx)}
                     className={`aspect-square rounded-xl overflow-hidden border-2 cursor-pointer transition-all ${
                       activeImageIdx === idx
@@ -146,12 +165,12 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
 
               <div className="mt-4 flex items-baseline gap-3">
                 <span className={`font-display text-3xl font-bold ${isDark ? 'text-white' : 'text-[#0A0A0A]'}`}>
-                  {finalPrice.toFixed(2)} DT
+                  {finalPrice.toFixed(2)} {site.currency}
                 </span>
                 {hasDiscount && (
                   <>
                     <span className="text-lg line-through text-neutral-400">
-                      {selectedProduct.price.toFixed(2)} DT
+                      {selectedProduct.price.toFixed(2)} {site.currency}
                     </span>
                     <span className="px-2.5 py-0.5 rounded-full bg-red-500 text-white text-xs font-bold">
                       -{selectedProduct.discountPercent}%
@@ -189,9 +208,9 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
               {selectedProduct.stock > 0 ? (
                 <>
                   <div className={`flex items-center border rounded-full h-12 px-3 ${isDark ? 'border-white/15 bg-white/5' : 'border-neutral-300 bg-white'}`}>
-                    <button onClick={() => setModalQty((q) => Math.max(1, q - 1))} className="w-8 h-8 cursor-pointer font-semibold">-</button>
+                    <button onClick={() => setModalQty((q) => Math.max(1, q - 1))} aria-label="Diminuer la quantité" className="w-8 h-8 cursor-pointer font-semibold">-</button>
                     <span className="w-10 text-center text-sm font-semibold">{modalQty}</span>
-                    <button onClick={() => setModalQty((q) => Math.min(selectedProduct.stock, q + 1))} className="w-8 h-8 cursor-pointer font-semibold">+</button>
+                    <button onClick={() => setModalQty((q) => Math.min(selectedProduct.stock, q + 1))} aria-label="Augmenter la quantité" className="w-8 h-8 cursor-pointer font-semibold">+</button>
                   </div>
                   <button
                     onClick={() => {
@@ -238,7 +257,11 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
               {recommendations.map((rec) => (
                 <article
                   key={rec.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Voir le détail de ${rec.name}`}
                   onClick={() => openProductPage(rec)}
+                  onKeyDown={(e) => activateOnKey(e, () => openProductPage(rec))}
                   className={`group cursor-pointer rounded-3xl border overflow-hidden transition-all ${
                     isDark
                       ? 'bg-[#111115] border-white/10 hover:border-white/25'
@@ -247,8 +270,9 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
                 >
                   <div className="aspect-square overflow-hidden bg-neutral-900">
                     <img
-                      src={parseProductImages(rec.image)[0] || ""}
+                      src={parseProductImages(rec.image)[0] || PLACEHOLDER_IMAGE}
                       alt={rec.name}
+                      onError={handleImageError}
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                     />
                   </div>
@@ -262,7 +286,7 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
                       </h3>
                     </div>
                     <span className={`font-display font-bold text-sm ${isDark ? 'text-white' : 'text-[#0A0A0A]'}`}>
-                      {getEffectivePrice(rec).toFixed(2)} DT
+                      {getEffectivePrice(rec).toFixed(2)} {site.currency}
                     </span>
                   </div>
                 </article>
@@ -335,17 +359,19 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
           {featuredProduct && (
             <div className="lg:col-span-5">
               <div
-                onClick={() => {
-                  setSelectedProduct(featuredProduct);
-                  setModalQty(1);
-                }}
+                role="button"
+                tabIndex={0}
+                aria-label={`Voir le détail de ${featuredProduct.name}`}
+                onClick={() => openProductPage(featuredProduct)}
+                onKeyDown={(e) => activateOnKey(e, () => openProductPage(featuredProduct))}
                 className={`group cursor-pointer relative aspect-[4/4.2] rounded-3xl overflow-hidden border shadow-2xl ${
                   isDark ? 'border-white/15 bg-zinc-900' : 'border-neutral-200 bg-white'
                 }`}
               >
                 <img
-                  src={parseProductImages(featuredProduct.image)[0] || ""}
+                  src={parseProductImages(featuredProduct.image)[0] || PLACEHOLDER_IMAGE}
                   alt={featuredProduct.name}
+                  onError={handleImageError}
                   className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
@@ -357,7 +383,7 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
                     <h3 className="font-display text-lg font-bold mt-0.5">{featuredProduct.name}</h3>
                   </div>
                   <span className="px-3.5 py-1.5 rounded-full bg-white text-[#0A0A0A] text-xs font-bold">
-                    {getEffectivePrice(featuredProduct).toFixed(2)} DT
+                    {getEffectivePrice(featuredProduct).toFixed(2)} {site.currency}
                   </span>
                 </div>
               </div>
@@ -411,10 +437,12 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
             { id: 'airpods', label: 'AirPods' },
             { id: 'bracelets', label: 'Bracelets Lacoste' },
             { id: 'montres', label: 'Montres' },
+            { id: 'accessoires', label: 'Accessoires' },
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setSelectedCategory(tab.id as 'all' | Category)}
+              aria-pressed={selectedCategory === tab.id}
               className={`px-4 py-2 rounded-full text-xs sm:text-sm font-medium transition-all whitespace-nowrap cursor-pointer ${
                 selectedCategory === tab.id
                   ? isDark
@@ -440,6 +468,7 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Rechercher un produit"
             placeholder="Rechercher un produit..."
             className={`w-full pl-10 pr-4 py-2 rounded-full text-sm border focus:outline-none transition-colors ${
               isDark
@@ -468,10 +497,11 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
               return (
                 <article
                   key={product.id}
-                  onClick={() => {
-                    setSelectedProduct(product);
-                    setModalQty(1);
-                  }}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Voir le détail de ${product.name}`}
+                  onClick={() => openProductPage(product)}
+                  onKeyDown={(e) => activateOnKey(e, () => openProductPage(product))}
                   className={`group cursor-pointer flex flex-col rounded-3xl border overflow-hidden transition-all duration-300 ${
                     isDark
                       ? 'bg-[#111115] border-white/10 hover:border-white/25'
@@ -480,9 +510,10 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
                 >
                   <div className={`relative aspect-[4/4.2] w-full overflow-hidden ${isDark ? 'bg-zinc-900' : 'bg-neutral-100'}`}>
                     <img
-                      src={parseProductImages(product.image)[0] || ""}
+                      src={parseProductImages(product.image)[0] || PLACEHOLDER_IMAGE}
                       alt={product.name}
                       loading="lazy"
+                      onError={handleImageError}
                       className={`h-full w-full object-cover transition-transform duration-700 group-hover:scale-105 ${
                         outOfStock ? 'opacity-40 grayscale' : ''
                       }`}
@@ -508,12 +539,13 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
                     {!outOfStock && (
                       <button
                         onClick={(e) => handleQuickAdd(e, product)}
+                        aria-label={`Ajouter ${product.name} au panier`}
                         className={`absolute bottom-3.5 right-3.5 h-10 px-4 rounded-full flex items-center gap-1.5 text-xs font-semibold shadow-lg transition-all cursor-pointer ${
                           isAdded
                             ? 'bg-emerald-500 text-white'
                             : isDark
-                            ? 'bg-white text-[#09090B] opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0'
-                            : 'bg-[#0A0A0A] text-white opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0'
+                            ? 'bg-white text-[#09090B] opacity-100 sm:opacity-0 sm:translate-y-2 sm:group-hover:opacity-100 sm:group-hover:translate-y-0 focus-visible:opacity-100 focus-visible:translate-y-0'
+                            : 'bg-[#0A0A0A] text-white opacity-100 sm:opacity-0 sm:translate-y-2 sm:group-hover:opacity-100 sm:group-hover:translate-y-0 focus-visible:opacity-100 focus-visible:translate-y-0'
                         }`}
                       >
                         {isAdded ? <Check className="w-3.5 h-3.5" /> : <ShoppingBag className="w-3.5 h-3.5" />}
@@ -548,11 +580,11 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
 
                     <div className="text-right whitespace-nowrap">
                       <span className={`font-display text-lg font-bold ${isDark ? 'text-white' : 'text-[#0A0A0A]'}`}>
-                        {finalPrice.toFixed(2)} DT
+                        {finalPrice.toFixed(2)} {site.currency}
                       </span>
                       {hasDiscount && (
                         <p className={`text-xs line-through ${isDark ? 'text-zinc-500' : 'text-neutral-400'}`}>
-                          {product.price.toFixed(2)} DT
+                          {product.price.toFixed(2)} {site.currency}
                         </p>
                       )}
                     </div>
@@ -563,80 +595,6 @@ export const Storefront: React.FC<StorefrontProps> = ({ products, isDark, onAddT
           </div>
         )}
       </section>
-
-      {/* Product Detail Modal */}
-      {selectedProduct && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm"
-          onClick={() => setSelectedProduct(null)}
-        >
-          <div
-            className={`rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl border grid grid-cols-1 md:grid-cols-2 ${
-              isDark ? 'bg-[#121216] border-white/15 text-white' : 'bg-white border-neutral-200 text-[#0A0A0A]'
-            }`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="aspect-square md:aspect-auto bg-neutral-900">
-              <img src={selectedProduct.image} alt={selectedProduct.name} className="w-full h-full object-cover" />
-            </div>
-
-            <div className="p-6 sm:p-8 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className={`text-xs font-semibold uppercase tracking-wider ${isDark ? 'text-zinc-400' : 'text-neutral-400'}`}>
-                    {CATEGORY_LABELS[selectedProduct.category] || selectedProduct.category}
-                  </span>
-                  <button
-                    onClick={() => setSelectedProduct(null)}
-                    className={`p-1.5 rounded-full cursor-pointer ${isDark ? 'hover:bg-white/10 text-zinc-400' : 'hover:bg-neutral-100 text-neutral-500'}`}
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-
-                <h2 className="mt-3 font-display text-2xl font-bold">{selectedProduct.name}</h2>
-                <div className="mt-2 flex items-baseline gap-2.5">
-                  <span className="font-display text-2xl font-bold">{getEffectivePrice(selectedProduct).toFixed(2)} DT</span>
-                  {selectedProduct.discountPercent > 0 && (
-                    <span className="text-sm line-through text-neutral-400">{selectedProduct.price.toFixed(2)} DT</span>
-                  )}
-                </div>
-
-                <p className={`mt-4 text-sm leading-relaxed ${isDark ? 'text-zinc-400' : 'text-neutral-600'}`}>
-                  {selectedProduct.description}
-                </p>
-              </div>
-
-              <div className={`mt-8 pt-6 border-t flex items-center gap-3 ${isDark ? 'border-white/10' : 'border-neutral-100'}`}>
-                {selectedProduct.stock > 0 ? (
-                  <>
-                    <div className={`flex items-center border rounded-full h-11 px-2 ${isDark ? 'border-white/15' : 'border-neutral-200'}`}>
-                      <button onClick={() => setModalQty((q) => Math.max(1, q - 1))} className="w-8 h-8 cursor-pointer">-</button>
-                      <span className="w-8 text-center text-sm font-medium">{modalQty}</span>
-                      <button onClick={() => setModalQty((q) => Math.min(selectedProduct.stock, q + 1))} className="w-8 h-8 cursor-pointer">+</button>
-                    </div>
-                    <button
-                      onClick={() => {
-                        onAddToCart(selectedProduct, modalQty);
-                        setSelectedProduct(null);
-                      }}
-                      className={`flex-1 h-11 rounded-full text-sm font-semibold cursor-pointer ${
-                        isDark ? 'bg-white text-[#09090B] hover:bg-zinc-200' : 'bg-[#0A0A0A] text-white hover:bg-neutral-800'
-                      }`}
-                    >
-                      Ajouter au panier
-                    </button>
-                  </>
-                ) : (
-                  <button disabled className="w-full h-11 rounded-full bg-neutral-500/20 text-neutral-400 text-sm font-medium cursor-not-allowed">
-                    Rupture de stock
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
